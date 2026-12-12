@@ -24,6 +24,10 @@ mobile_app/android/.gradle/
 yolo11n.pt
 yolo11n_openvino_model/
 
+# Test videos
+*.mp4
+*.avi
+
 # OS
 .DS_Store
 Thumbs.db
