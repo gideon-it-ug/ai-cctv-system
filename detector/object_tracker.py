@@ -4,24 +4,27 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-OBJECT_CLASSES = {"backpack", "handbag", "suitcase"}
-STATIONARY_THRESHOLD_SECONDS = int(os.getenv("ABANDONED_SECONDS", "15"))  # how long an object must stay still to count as abandoned
-MOVEMENT_TOLERANCE_PX = 30          # centroid can drift this much and still count as "not moved"
-PERSON_PROXIMITY_PX = 150           # a person within this distance "owns" the object
-MAX_MATCH_DISTANCE_PX = 80          # max distance to match a detection to an existing tracked object
-FORGET_AFTER_SECONDS = 5            # drop tracking if object hasn't been seen this long
+BAG_CLASSES = {"backpack", "handbag", "suitcase"}
+BAG_CONFIDENCE = float(os.getenv("BAG_CONFIDENCE", "0.30"))
+STATIONARY_THRESHOLD_SECONDS = int(os.getenv("ABANDONED_SECONDS", "15"))  # how long a bag must be still AND alone
+MOVEMENT_TOLERANCE_PX = 40          # centroid can drift this much and still count as "not moved"
+PERSON_PROXIMITY_PX = 150           # a person within this distance "owns" the bag
+MAX_MATCH_DISTANCE_PX = 80          # max distance to match a detection to an existing tracked bag
+FORGET_AFTER_SECONDS = 5            # drop tracking if the bag hasn't been seen this long
 
 
 class TrackedObject:
     def __init__(self, class_name, centroid, box):
+        now = time.time()
         self.class_name = class_name
         self.centroid = centroid
         self.box = box
-        self.stationary_since = time.time()
-        self.last_seen = time.time()
+        self.stationary_since = now
+        self.unattended_since = now
+        self.last_seen = now
         self.alerted = False
 
-    def update(self, centroid, box):
+    def update(self, class_name, centroid, box):
         dx = centroid[0] - self.centroid[0]
         dy = centroid[1] - self.centroid[1]
         distance = (dx ** 2 + dy ** 2) ** 0.5
@@ -30,12 +33,10 @@ class TrackedObject:
             self.stationary_since = time.time()
             self.alerted = False
 
+        self.class_name = class_name
         self.centroid = centroid
         self.box = box
         self.last_seen = time.time()
-
-    def stationary_duration(self):
-        return time.time() - self.stationary_since
 
 
 class AbandonedObjectTracker:
@@ -51,7 +52,7 @@ class AbandonedObjectTracker:
 
     def update(self, result, names, person_boxes):
         """
-        Updates tracked objects using this frame's detections.
+        Updates tracked bags using this frame's detections.
         Returns a list of TrackedObject instances newly flagged as abandoned this frame.
         """
         current_detections = []
@@ -60,48 +61,54 @@ class AbandonedObjectTracker:
             class_name = names[class_id]
             confidence = float(box.conf[0])
 
-            if class_name in OBJECT_CLASSES and confidence > 0.4:
+            if class_name in BAG_CLASSES and confidence >= BAG_CONFIDENCE:
                 x1, y1, x2, y2 = box.xyxy[0].tolist()
                 current_detections.append((class_name, (x1, y1, x2, y2)))
 
         person_centroids = [self._centroid(pb) for pb in person_boxes]
 
+        # Match detections to existing bags by position only (class labels flicker)
         for class_name, box in current_detections:
             centroid = self._centroid(box)
 
             best_match = None
             best_distance = MAX_MATCH_DISTANCE_PX
             for obj in self.tracked_objects:
-                if obj.class_name != class_name:
-                    continue
                 dist = self._distance(obj.centroid, centroid)
                 if dist < best_distance:
                     best_distance = dist
                     best_match = obj
 
             if best_match:
-                best_match.update(centroid, box)
+                best_match.update(class_name, centroid, box)
             else:
                 self.tracked_objects.append(TrackedObject(class_name, centroid, box))
 
+        now = time.time()
         self.tracked_objects = [
             obj for obj in self.tracked_objects
-            if time.time() - obj.last_seen < FORGET_AFTER_SECONDS
+            if now - obj.last_seen < FORGET_AFTER_SECONDS
         ]
 
         newly_abandoned = []
         for obj in self.tracked_objects:
-            if obj.alerted:
-                continue
-            if obj.stationary_duration() < STATIONARY_THRESHOLD_SECONDS:
-                continue
-
             has_nearby_person = any(
                 self._distance(obj.centroid, pc) < PERSON_PROXIMITY_PX
                 for pc in person_centroids
             )
 
-            if not has_nearby_person:
+            if has_nearby_person:
+                # Someone is with the bag: restart the "alone" clock
+                obj.unattended_since = now
+                continue
+
+            if obj.alerted:
+                continue
+
+            still_for = now - obj.stationary_since
+            alone_for = now - obj.unattended_since
+
+            if still_for >= STATIONARY_THRESHOLD_SECONDS and alone_for >= STATIONARY_THRESHOLD_SECONDS:
                 obj.alerted = True
                 newly_abandoned.append(obj)
 
