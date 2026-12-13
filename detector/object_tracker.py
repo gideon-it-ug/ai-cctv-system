@@ -1,7 +1,11 @@
+import os
 import time
+from dotenv import load_dotenv
+
+load_dotenv()
 
 OBJECT_CLASSES = {"backpack", "handbag", "suitcase"}
-STATIONARY_THRESHOLD_SECONDS = 15   # how long an object must stay still to count as abandoned
+STATIONARY_THRESHOLD_SECONDS = int(os.getenv("ABANDONED_SECONDS", "15"))  # how long an object must stay still to count as abandoned
 MOVEMENT_TOLERANCE_PX = 30          # centroid can drift this much and still count as "not moved"
 PERSON_PROXIMITY_PX = 150           # a person within this distance "owns" the object
 MAX_MATCH_DISTANCE_PX = 80          # max distance to match a detection to an existing tracked object

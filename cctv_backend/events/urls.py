@@ -7,10 +7,12 @@ router = DefaultRouter()
 router.register(r'events', EventViewSet)
 router.register(r'cameras', CameraViewSet)
 
-urlpatterns = router.urls + [
+# Custom paths must come BEFORE router.urls, otherwise
+# 'cameras/<id>/' captures 'cameras/heartbeat/' first.
+urlpatterns = [
     path('cameras/heartbeat/', camera_heartbeat),
     path('auth/register/', RegisterView.as_view()),
     path('auth/login/', TokenObtainPairView.as_view()),
     path('auth/refresh/', TokenRefreshView.as_view()),
     path('auth/me/', current_user),
-]
+] + router.urls
