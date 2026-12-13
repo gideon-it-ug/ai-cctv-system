@@ -1,10 +1,11 @@
 from datetime import timedelta
 
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.utils import timezone
 from django.utils.html import format_html
 
-from .models import Event, Camera, Profile
+from .models import Event, Camera, Profile, DeviceToken
+from .notifications import send_push
 
 
 @admin.register(Event)
@@ -59,3 +60,25 @@ class CameraAdmin(admin.ModelAdmin):
 class ProfileAdmin(admin.ModelAdmin):
     list_display = ("user", "role")
     list_filter = ("role",)
+
+
+@admin.register(DeviceToken)
+class DeviceTokenAdmin(admin.ModelAdmin):
+    list_display = ("user", "short_token", "created_at", "updated_at")
+    actions = ["send_test_notification"]
+
+    def short_token(self, obj):
+        return f"{obj.token[:24]}..."
+    short_token.short_description = "Token"
+
+    @admin.action(description="Send a test notification to the selected devices")
+    def send_test_notification(self, request, queryset):
+        tokens = list(queryset.values_list("token", flat=True))
+        sent = send_push(
+            "Test notification",
+            "Push notifications are working.",
+            {"event_type": "test"},
+            tokens=tokens,
+        )
+        level = messages.SUCCESS if sent else messages.WARNING
+        self.message_user(request, f"Delivered to {sent} of {len(tokens)} device(s).", level=level)

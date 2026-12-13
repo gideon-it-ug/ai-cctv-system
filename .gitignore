@@ -10,6 +10,8 @@ cctv_backend/media/
 
 # Environment secrets
 .env
+cctv_backend/firebase-service-account.json
+*service-account*.json
 
 # React
 dashboard/node_modules/
