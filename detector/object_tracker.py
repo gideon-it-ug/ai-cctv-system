@@ -13,10 +13,11 @@ PERSON_PROXIMITY_PX = 150           # a person within this distance "owns" the b
 MAX_MATCH_DISTANCE_PX = 100         # max distance to match a detection to an existing tracked bag
 SAME_SPOT_PX = 150                  # alerts closer than this to a recent alert are the same bag
 FORGET_AFTER_SECONDS = 5            # drop tracking if the bag hasn't been seen this long
+MIN_HITS = 3                        # a bag must be detected this many times before it can alert
 
 
 class TrackedObject:
-    def __init__(self, class_name, centroid, box):
+    def __init__(self, class_name, centroid, box, frame_id):
         now = time.time()
         self.class_name = class_name
         self.centroid = centroid
@@ -24,9 +25,11 @@ class TrackedObject:
         self.stationary_since = now
         self.unattended_since = now
         self.last_seen = now
+        self.seen_frame = frame_id
+        self.hits = 1
         self.alerted = False
 
-    def update(self, class_name, centroid, box):
+    def update(self, class_name, centroid, box, frame_id):
         dx = centroid[0] - self.centroid[0]
         dy = centroid[1] - self.centroid[1]
         distance = (dx ** 2 + dy ** 2) ** 0.5
@@ -39,12 +42,15 @@ class TrackedObject:
         self.centroid = centroid
         self.box = box
         self.last_seen = time.time()
+        self.seen_frame = frame_id
+        self.hits += 1
 
 
 class AbandonedObjectTracker:
     def __init__(self):
         self.tracked_objects = []
         self.recent_alerts = []  # list of (centroid, time)
+        self.frame_id = 0
 
     def _centroid(self, box):
         x1, y1, x2, y2 = box
@@ -64,7 +70,11 @@ class AbandonedObjectTracker:
         """
         Updates tracked bags using this frame's detections.
         Returns a list of TrackedObject instances newly flagged as abandoned this frame.
+        Only bags visible in the CURRENT frame can alert, so stale tracks from a
+        bag that was carried away can never fire.
         """
+        self.frame_id += 1
+
         candidates = []
         for box in result.boxes:
             class_id = int(box.cls[0])
@@ -103,9 +113,11 @@ class AbandonedObjectTracker:
                     best_match = obj
 
             if best_match:
-                best_match.update(class_name, centroid, box)
+                best_match.update(class_name, centroid, box, self.frame_id)
             else:
-                self.tracked_objects.append(TrackedObject(class_name, centroid, box))
+                self.tracked_objects.append(
+                    TrackedObject(class_name, centroid, box, self.frame_id)
+                )
 
         now = time.time()
         self.tracked_objects = [
@@ -115,6 +127,12 @@ class AbandonedObjectTracker:
 
         newly_abandoned = []
         for obj in self.tracked_objects:
+            # Ignore bags that are not visible right now (stale/phantom tracks)
+            if obj.seen_frame != self.frame_id:
+                continue
+            if obj.hits < MIN_HITS:
+                continue
+
             has_nearby_person = any(
                 self._distance(obj.centroid, pc) < PERSON_PROXIMITY_PX
                 for pc in person_centroids
