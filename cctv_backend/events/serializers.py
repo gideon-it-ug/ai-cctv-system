@@ -1,22 +1,19 @@
-from rest_framework import serializers
-from django.utils import timezone
 from datetime import timedelta
+
 from django.contrib.auth.models import User
+from django.utils import timezone
+from rest_framework import serializers
+
 from .models import Event, Camera, Profile
 
 
 class EventSerializer(serializers.ModelSerializer):
-    image = serializers.SerializerMethodField()
-
+    # 'image' is a normal ImageField, so uploads from main.py are saved.
+    # The request is in the serializer context, so DRF returns a full
+    # absolute URL (http://host:8000/media/...) in responses.
     class Meta:
         model = Event
         fields = '__all__'
-
-    def get_image(self, obj):
-        request = self.context.get('request')
-        if obj.image and request:
-            return request.build_absolute_uri(obj.image.url)
-        return None
 
 
 class CameraSerializer(serializers.ModelSerializer):

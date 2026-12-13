@@ -6,10 +6,12 @@ load_dotenv()
 
 BAG_CLASSES = {"backpack", "handbag", "suitcase"}
 BAG_CONFIDENCE = float(os.getenv("BAG_CONFIDENCE", "0.30"))
-STATIONARY_THRESHOLD_SECONDS = int(os.getenv("ABANDONED_SECONDS", "15"))  # how long a bag must be still AND alone
-MOVEMENT_TOLERANCE_PX = 40          # centroid can drift this much and still count as "not moved"
+STATIONARY_THRESHOLD_SECONDS = int(os.getenv("ABANDONED_SECONDS", "15"))   # bag must be still AND alone this long
+ABANDONED_COOLDOWN_SECONDS = int(os.getenv("ABANDONED_COOLDOWN", "120"))   # no repeat alert for the same spot
+MOVEMENT_TOLERANCE_PX = 60          # centroid can drift this much and still count as "not moved"
 PERSON_PROXIMITY_PX = 150           # a person within this distance "owns" the bag
-MAX_MATCH_DISTANCE_PX = 80          # max distance to match a detection to an existing tracked bag
+MAX_MATCH_DISTANCE_PX = 100         # max distance to match a detection to an existing tracked bag
+SAME_SPOT_PX = 150                  # alerts closer than this to a recent alert are the same bag
 FORGET_AFTER_SECONDS = 5            # drop tracking if the bag hasn't been seen this long
 
 
@@ -42,6 +44,7 @@ class TrackedObject:
 class AbandonedObjectTracker:
     def __init__(self):
         self.tracked_objects = []
+        self.recent_alerts = []  # list of (centroid, time)
 
     def _centroid(self, box):
         x1, y1, x2, y2 = box
@@ -50,12 +53,19 @@ class AbandonedObjectTracker:
     def _distance(self, c1, c2):
         return ((c1[0] - c2[0]) ** 2 + (c1[1] - c2[1]) ** 2) ** 0.5
 
+    def _recently_reported(self, centroid, now):
+        self.recent_alerts = [
+            (c, t) for c, t in self.recent_alerts
+            if now - t < ABANDONED_COOLDOWN_SECONDS
+        ]
+        return any(self._distance(c, centroid) < SAME_SPOT_PX for c, _ in self.recent_alerts)
+
     def update(self, result, names, person_boxes):
         """
         Updates tracked bags using this frame's detections.
         Returns a list of TrackedObject instances newly flagged as abandoned this frame.
         """
-        current_detections = []
+        candidates = []
         for box in result.boxes:
             class_id = int(box.cls[0])
             class_name = names[class_id]
@@ -63,7 +73,20 @@ class AbandonedObjectTracker:
 
             if class_name in BAG_CLASSES and confidence >= BAG_CONFIDENCE:
                 x1, y1, x2, y2 = box.xyxy[0].tolist()
-                current_detections.append((class_name, (x1, y1, x2, y2)))
+                candidates.append((confidence, class_name, (x1, y1, x2, y2)))
+
+        # One detection per physical bag per frame: YOLO often labels the same
+        # bag as backpack AND suitcase at once, so keep only the most confident box.
+        candidates.sort(key=lambda c: c[0], reverse=True)
+        current_detections = []
+        for confidence, class_name, box in candidates:
+            centroid = self._centroid(box)
+            duplicate = any(
+                self._distance(centroid, self._centroid(kept_box)) < MAX_MATCH_DISTANCE_PX
+                for _, kept_box in current_detections
+            )
+            if not duplicate:
+                current_detections.append((class_name, box))
 
         person_centroids = [self._centroid(pb) for pb in person_boxes]
 
@@ -110,6 +133,9 @@ class AbandonedObjectTracker:
 
             if still_for >= STATIONARY_THRESHOLD_SECONDS and alone_for >= STATIONARY_THRESHOLD_SECONDS:
                 obj.alerted = True
+                if self._recently_reported(obj.centroid, now):
+                    continue
+                self.recent_alerts.append((obj.centroid, now))
                 newly_abandoned.append(obj)
 
         return newly_abandoned
