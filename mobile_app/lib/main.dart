@@ -11,7 +11,6 @@ void main() async {
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
-  await NotificationService.initialize();
   runApp(const CCTVApp());
 }
 
@@ -23,6 +22,7 @@ class CCTVApp extends StatelessWidget {
     return MaterialApp(
       title: 'AI CCTV',
       debugShowCheckedModeBanner: false,
+      scaffoldMessengerKey: NotificationService.messengerKey,
       theme: ThemeData(
         brightness: Brightness.dark,
         scaffoldBackgroundColor: const Color(0xFF0B0E11),
